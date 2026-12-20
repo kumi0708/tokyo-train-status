@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {ingest,classify} from '../docs/data.mjs';
+const issued='2026-12-20T11:28:00+09:00', now=Date.parse('2026-12-20T11:29:00+09:00');
+const row=(m='現在、１５分以上の遅延はありません。',extra={})=>({'odpt:operator':'odpt.Operator:Toei','odpt:railway':'odpt.Railway:Toei.Asakusa','odpt:trainInformationText':{ja:m},'dc:date':issued,'dct:valid':'2026-12-20T11:33:00+09:00',...extra});
+test('fresh explicit official threshold, not a generic normal claim',()=>{assert.equal(classify(ingest([row()]).Asakusa,now),'clear');assert.equal(classify(ingest([row('現在15分以上の遅延はありません。運転本数を減らしています')]).Asakusa,now),'alert');});
+test('suspension and advisory keep original text',()=>{for(const msg of ['浅草線は運転を見合わせています。','降雪に伴うお知らせ']){const q=ingest([row(msg)]).Asakusa;assert.equal(q.msg,msg);assert.equal(classify(q,now),'alert');}});
+test('expired and future timestamps are not current',()=>{assert.equal(classify(ingest([row()]).Asakusa,now+4*60e3),'stale');assert.equal(classify(ingest([row()]).Asakusa,now-4*60e3),'stale');});
+test('empty and malformed feeds fail closed',()=>{for(const data of [[],{},[row('',{})],[row('x',{'dc:date':'no'})]])assert.throws(()=>ingest(data));assert.equal(classify(null,now),'missing');});
+test('latest duplicate wins; missing expiry gets five minutes',()=>{const q=ingest([row(),row('遅れ',{'dc:date':'2026-12-20T11:29:00+09:00','dct:valid':null})]).Asakusa;assert.equal(q.msg,'遅れ');assert.equal(q.valid,now+300000);});
